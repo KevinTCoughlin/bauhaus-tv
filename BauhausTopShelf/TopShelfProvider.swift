@@ -3,14 +3,14 @@ import TVServices
 class TopShelfProvider: TVTopShelfContentProvider {
     override func loadTopShelfContent(completionHandler: @escaping (TVTopShelfContent?) -> Void) {
         Task {
-            let latest = await Self.latestPublishedDay()
+            let latest = await TopShelfProvider.latestPublishedDay()
             // Dated URLs only: /api/today never changes its URL, so the system's image cache
             // kept showing an old day as "Today". Days are UTC publish days; counting local
             // days skipped one in the evening west of Greenwich and repeated one east of it.
             let items = BauhausAPI.recentDays(endingAt: latest).enumerated().map { index, date in
                 let dateStr = BauhausAPI.dateString(from: date)
                 let item = TVTopShelfSectionedItem(identifier: dateStr)
-                item.title = index == 0 ? "Today" : Self.shortLabelFormatter.string(from: date)
+                item.title = index == 0 ? "Today" : TopShelfProvider.shortLabelFormatter.string(from: date)
                 item.imageShape = .hdtv
                 item.setImageURL(BauhausAPI.imageURL(forDay: date), for: .screenScale1x)
                 if let launchURL = URL(string: "bauhaus://open?date=\(dateStr)") {

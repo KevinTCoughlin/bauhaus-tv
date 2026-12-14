@@ -11,14 +11,14 @@ final class BauhausScreenSaverView: ScreenSaverView {
         return v
     }()
 
-    private var lastLoadedDate: String?
+    private var lastLoadedAt: Date?
     private var imageTask: URLSessionDataTask?
     private var activeRequestID: UUID?
     private let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.urlCache = URLCache(
             memoryCapacity: 10 * 1024 * 1024,
-            diskCapacity: 50 * 1024 * 1024,
+            diskCapacity: BauhausAPI.cacheDiskCapacity,
             diskPath: "bauhaus-screensaver"
         )
         config.requestCachePolicy = .useProtocolCachePolicy
@@ -48,9 +48,9 @@ final class BauhausScreenSaverView: ScreenSaverView {
     }
 
     override func animateOneFrame() {
-        // Refresh once per day at most
-        let today = BauhausAPI.dateString(from: Date())
-        if lastLoadedDate != today {
+        // The art changes at the 04:00 UTC publish, not at local midnight: checking for a
+        // new local date left most time zones a day behind. Revalidate on an interval.
+        if BauhausAPI.shouldRevalidateToday(lastLoadedAt: lastLoadedAt, now: Date()) {
             loadTodayImage()
         }
     }
@@ -77,7 +77,6 @@ final class BauhausScreenSaverView: ScreenSaverView {
     private func loadTodayImage() {
         guard imageTask == nil else { return }
         let date = Date()
-        let requestedDate = BauhausAPI.dateString(from: date)
         let requestID = UUID()
         activeRequestID = requestID
         let request = BauhausAPI.imageRequest(for: date)
@@ -93,7 +92,7 @@ final class BauhausScreenSaverView: ScreenSaverView {
                       let data,
                       let image = NSImage(data: data)
                 else { return }
-                self.lastLoadedDate = requestedDate
+                self.lastLoadedAt = Date()
                 self.imageView.image = image
             }
         }

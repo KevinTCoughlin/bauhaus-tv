@@ -2,52 +2,44 @@ import TVServices
 
 class TopShelfProvider: TVTopShelfContentProvider {
     override func loadTopShelfContent(completionHandler: @escaping (TVTopShelfContent?) -> Void) {
-        let base = "https://bauhaus.cascadiacollections.workers.dev"
-        let items = last7Days().map { date -> TVTopShelfSectionedItem in
-            let dateStr = dateString(from: date)
-            let isToday = Calendar.current.isDateInToday(date)
+        Task {
+            let latest = await TopShelfProvider.latestPublishedDay()
+            // Dated URLs only: /api/today never changes its URL, so the system's image cache
+            // kept showing an old day as "Today". Days are UTC publish days; counting local
+            // days skipped one in the evening west of Greenwich and repeated one east of it.
+            let items = BauhausAPI.recentDays(endingAt: latest).enumerated().map { index, date in
+                let dateStr = BauhausAPI.dateString(from: date)
+                let item = TVTopShelfSectionedItem(identifier: dateStr)
+                item.title = index == 0 ? "Today" : TopShelfProvider.shortLabelFormatter.string(from: date)
+                item.imageShape = .hdtv
+                item.setImageURL(BauhausAPI.imageURL(forDay: date), for: .screenScale1x)
+                if let launchURL = URL(string: "bauhaus://open?date=\(dateStr)") {
+                    item.displayAction = TVTopShelfAction(url: launchURL)
+                }
+                return item
+            }
 
-            // Past dates use immutable 1-year cache; today uses 5-min cache
-            let imageURL = URL(string: "\(base)/api/\(isToday ? "today" : dateStr)?format=jpeg")!
-            let launchURL = URL(string: "bauhaus://open?date=\(dateStr)")!
-
-            let item = TVTopShelfSectionedItem(identifier: dateStr)
-            item.title = isToday ? "Today" : shortLabel(from: date)
-            item.imageShape = .hdtv
-            item.setImageURL(imageURL, for: .screenScale1x)
-            item.displayAction = TVTopShelfAction(url: launchURL)
-            return item
+            let collection = TVTopShelfItemCollection(items: items)
+            completionHandler(TVTopShelfSectionedContent(sections: [collection]))
         }
-
-        let collection = TVTopShelfItemCollection(items: items)
-        completionHandler(TVTopShelfSectionedContent(sections: [collection]))
     }
 
     // MARK: - Helpers
 
-    private static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
+    /// The newest published day, from /api/today.json. Before the 04:00 UTC run that is
+    /// yesterday's UTC date, and a tile for the unpublished day would be blank.
+    private static func latestPublishedDay() async -> Date {
+        if let metadata = try? await BauhausAPI.shared.fetchMetadata(),
+           let day = metadata.publishedDate.flatMap(BauhausAPI.day(from:)) {
+            return day
+        }
+        return BauhausAPI.expectedLatestDay()
+    }
 
     private static let shortLabelFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "MMM d"
+        f.timeZone = BauhausAPI.utcCalendar.timeZone
         return f
     }()
-
-    private func last7Days() -> [Date] {
-        let cal = Calendar.current
-        return (0..<7).compactMap { cal.date(byAdding: .day, value: -$0, to: Date()) }
-    }
-
-    private func dateString(from date: Date) -> String {
-        Self.dateFormatter.string(from: date)
-    }
-
-    private func shortLabel(from date: Date) -> String {
-        Self.shortLabelFormatter.string(from: date)
-    }
 }

@@ -8,59 +8,85 @@ final class ArtworkViewModel {
     var isLoading = false
     var error: String?
     var isNotYetGenerated = false
-    var currentDate: Date = Date()
+    var currentDate: Date
 
-    /// The date of the latest available artwork (from /api/today.json).
+    /// Bumped when a refresh finds a newer day. Today's image URL (/api/today) never changes,
+    /// so views add this to the image's identity to make it load the new day.
+    private(set) var imageRevision = 0
+
+    /// The UTC day of the latest published artwork (`published_date` from /api/today.json).
     /// Used as the anchor for history navigation so we only browse dates with actual content.
     private var latestArtworkDate: Date?
 
+    /// True while the screen shows today's artwork rather than a chosen past day.
+    private var followsLatest = true
+
     private let api: any BauhausAPIProtocol
+    private let now: () -> Date
     private var loadTask: Task<Void, Never>?
     private var activeLoadID: UUID?
 
-    init(api: any BauhausAPIProtocol = BauhausAPI.shared) {
+    init(api: any BauhausAPIProtocol = BauhausAPI.shared, now: @escaping () -> Date = { Date() }) {
         self.api = api
+        self.now = now
+        currentDate = now()
     }
 
-    var imageURL: URL { BauhausAPI.imageURL(for: currentDate) }
+    var imageURL: URL { BauhausAPI.imageURL(for: currentDate, now: now()) }
 
-    var canGoForward: Bool {
-        let cal = Calendar.current
-        if let latest = latestArtworkDate {
-            // Can't go forward past the latest artwork
-            return cal.startOfDay(for: currentDate) < cal.startOfDay(for: latest)
-        }
-        return !cal.isDateInToday(currentDate)
+    var isViewingToday: Bool { BauhausAPI.isToday(currentDate, now: now()) }
+
+    /// The shown day for labels. Days are UTC, so format in UTC or the label shows the
+    /// previous day west of Greenwich.
+    var currentDayText: String {
+        currentDate.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))
     }
+
+    var canGoForward: Bool { !isViewingToday }
 
     var canGoBack: Bool {
-        let cal = Calendar.current
-        let anchor = latestArtworkDate ?? Date()
-        guard let earliest = cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: anchor)) else { return false }
-        return cal.startOfDay(for: currentDate) > earliest
+        let cal = BauhausAPI.utcCalendar
+        guard let earliest = cal.date(byAdding: .day, value: -6, to: anchorDay) else { return false }
+        return displayedDay > earliest
+    }
+
+    /// The newest day there is art for: the published day of /api/today.json once known.
+    private var anchorDay: Date {
+        latestArtworkDate ?? BauhausAPI.utcCalendar.startOfDay(for: now())
+    }
+
+    /// The day on screen. Today shows the latest published day, which is the previous UTC
+    /// day until the 04:00 UTC run publishes, so stepping back from it must not repeat it.
+    private var displayedDay: Date {
+        isViewingToday ? anchorDay : BauhausAPI.utcCalendar.startOfDay(for: currentDate)
     }
 
     // MARK: - Navigation
 
     func goToPreviousDay() {
         guard canGoBack,
-              let prev = Calendar.current.date(byAdding: .day, value: -1, to: currentDate) else { return }
+              let prev = BauhausAPI.utcCalendar.date(byAdding: .day, value: -1, to: displayedDay) else { return }
         navigateTo(date: prev)
     }
 
     func goToNextDay() {
         guard canGoForward,
-              let next = Calendar.current.date(byAdding: .day, value: 1, to: currentDate) else { return }
-        navigateTo(date: next)
+              let next = BauhausAPI.utcCalendar.date(byAdding: .day, value: 1, to: displayedDay) else { return }
+        if next >= anchorDay {
+            returnToToday()
+        } else {
+            navigateTo(date: next)
+        }
     }
 
     func returnToToday() {
-        navigateTo(date: Date())
+        navigateTo(date: now())
     }
 
     func navigateTo(date: Date) {
         loadTask?.cancel()
         currentDate = date
+        followsLatest = BauhausAPI.isToday(date, now: now())
         metadata = nil
         error = nil
         isNotYetGenerated = false
@@ -85,16 +111,16 @@ final class ArtworkViewModel {
             }
         }
 
+        // The displayed image itself is loaded by AsyncImage; prefetching it here as well
+        // downloaded the same ~5 MB twice.
         do {
-            async let meta = api.fetchMetadata(for: requestedDate)
-            async let _ = api.prefetchImage(for: requestedDate)
-            let result = try await meta
+            let result = try await api.fetchMetadata(for: requestedDate)
             guard isActive(loadID, for: requestedDate) else { return }
             metadata = result
-            handleSuccessfulLoad(result: result, requestedDate: requestedDate)
+            recordLatest(from: result, requestedDate: requestedDate)
         } catch BauhausAPI.APIError.notFound {
             guard isActive(loadID, for: requestedDate) else { return }
-            isNotYetGenerated = Calendar.current.isDateInToday(requestedDate)
+            isNotYetGenerated = BauhausAPI.isToday(requestedDate, now: now())
             error = BauhausAPI.APIError.notFound.errorDescription
         } catch {
             guard isActive(loadID, for: requestedDate) else { return }
@@ -108,9 +134,28 @@ final class ArtworkViewModel {
         }
     }
 
+    /// Re-reads today's metadata when the app becomes active again. A TV left on the app, or
+    /// resumed the next morning, otherwise kept showing the day it first loaded.
+    func refresh() async {
+        guard followsLatest, metadata != nil, !isLoading else { return }
+        let requestedDate = now()
+        guard let result = try? await api.fetchMetadata(for: requestedDate),
+              followsLatest, !isLoading, !Task.isCancelled
+        else { return }
+        let changed = result.publishedDate != metadata?.publishedDate
+        currentDate = requestedDate
+        metadata = result
+        error = nil
+        isNotYetGenerated = false
+        recordLatest(from: result, requestedDate: requestedDate)
+        if changed {
+            imageRevision += 1
+        }
+    }
+
     private func shouldFetch(for requestedDate: Date) -> Bool {
-        let isLatest = latestArtworkDate.map { Calendar.current.isDate(requestedDate, inSameDayAs: $0) } ?? false
-        let isCurrentOrLatest = Calendar.current.isDateInToday(requestedDate) || isLatest
+        let isLatest = latestArtworkDate.map { BauhausAPI.utcCalendar.isDate(requestedDate, inSameDayAs: $0) } ?? false
+        let isCurrentOrLatest = BauhausAPI.isToday(requestedDate, now: now()) || isLatest
         return !isCurrentOrLatest || metadata == nil
     }
 
@@ -118,29 +163,31 @@ final class ArtworkViewModel {
         !Task.isCancelled && activeLoadID == loadID && currentDate == requestedDate
     }
 
-    private func handleSuccessfulLoad(result: ArtworkMetadata, requestedDate: Date) {
-        let isFirstLoad = Calendar.current.isDateInToday(requestedDate) || latestArtworkDate == nil
-        guard isFirstLoad, let artDate = BauhausAPI.iso8601DateFormatter.date(from: result.date) else { return }
-
-        latestArtworkDate = artDate
+    /// Only today's response says which day is the latest. `date` is the artwork's own date
+    /// ("ca. 1834–35"), so the publish day comes from `published_date`.
+    private func recordLatest(from result: ArtworkMetadata, requestedDate: Date) {
+        guard BauhausAPI.isToday(requestedDate, now: now()),
+              let published = result.publishedDate.flatMap(BauhausAPI.day(from:))
+        else { return }
+        latestArtworkDate = published
     }
 
     private func isInitialLoad(requestedDate: Date) -> Bool {
-        let isLatest = latestArtworkDate.map { Calendar.current.isDate(requestedDate, inSameDayAs: $0) } ?? false
-        return isLatest || Calendar.current.isDateInToday(requestedDate)
+        let isLatest = latestArtworkDate.map { BauhausAPI.utcCalendar.isDate(requestedDate, inSameDayAs: $0) } ?? false
+        return isLatest || BauhausAPI.isToday(requestedDate, now: now())
     }
 
-    /// Prefetch metadata + images for the past 6 days so swipe navigation is instant.
+    /// Prefetch metadata + images for the 6 days before the latest so navigation is instant.
+    ///
+    /// Each fetch is its own group task. `async let _ =` children are cancelled as soon as
+    /// their scope ends, which used to abort every prefetch the moment it started.
     private func prefetchHistory() async {
-        let anchor = latestArtworkDate ?? Date()
-        let cal = Calendar.current
+        let cal = BauhausAPI.utcCalendar
+        let days = (1...6).compactMap { cal.date(byAdding: .day, value: -$0, to: anchorDay) }
         await withTaskGroup(of: Void.self) { group in
-            for offset in 1...6 {
-                guard let date = cal.date(byAdding: .day, value: -offset, to: anchor) else { continue }
-                group.addTask { [api] in
-                    async let _ = try? api.fetchMetadata(for: date)
-                    async let _ = api.prefetchImage(for: date)
-                }
+            for date in days {
+                group.addTask { [api] in _ = try? await api.fetchMetadata(for: date) }
+                group.addTask { [api] in await api.prefetchImage(for: date) }
             }
         }
     }

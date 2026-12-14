@@ -57,7 +57,76 @@ final class BauhausAPITests: XCTestCase {
         XCTAssertEqual(BauhausAPI.imageCachePolicy(for: url), .useProtocolCachePolicy)
     }
 
+    // MARK: - UTC days
+
+    // The backend's days are UTC. 21:00 in California on Dec 14 is already Dec 15 there.
+    func testDateStringIsTheUTCDayInAnyTimeZone() throws {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+
+        let evening = utc("2026-12-15T05:00:00Z")
+        XCTAssertEqual(BauhausAPI.dateString(from: evening), "2026-12-15")
+        XCTAssertTrue(BauhausAPI.isToday(evening, now: utc("2026-12-15T23:59:00Z")))
+        XCTAssertFalse(BauhausAPI.isToday(evening, now: utc("2026-12-16T00:00:00Z")))
+        XCTAssertEqual(
+            BauhausAPI.metadataURL(for: utc("2026-12-14T12:00:00Z"), now: evening).lastPathComponent,
+            "2026-12-14.json"
+        )
+    }
+
+    func testDayParsesOnlyCanonicalDays() {
+        XCTAssertEqual(BauhausAPI.day(from: "2026-02-03"), utc("2026-02-03T00:00:00Z"))
+        XCTAssertNil(BauhausAPI.day(from: "2026-2-3"))
+        XCTAssertNil(BauhausAPI.day(from: "2026-02-30"))
+        XCTAssertNil(BauhausAPI.day(from: "ca. 1834–35"))
+        XCTAssertNil(BauhausAPI.day(from: ""))
+    }
+
+    func testDatedImageURLForToday() {
+        XCTAssertEqual(
+            BauhausAPI.imageURL(forDay: utc("2026-12-14T00:00:00Z")).absoluteString,
+            "https://bauhaus.cascadiacollections.workers.dev/api/2026-12-14?format=jpeg"
+        )
+    }
+
+    // Before the 04:00 UTC run, the newest published day is yesterday's.
+    func testExpectedLatestDayAroundThePublish() {
+        XCTAssertEqual(BauhausAPI.expectedLatestDay(now: utc("2026-12-15T02:00:00Z")), utc("2026-12-14T00:00:00Z"))
+        XCTAssertEqual(BauhausAPI.expectedLatestDay(now: utc("2026-12-15T05:00:00Z")), utc("2026-12-15T00:00:00Z"))
+    }
+
+    func testRecentDaysEndAtLatestWithoutGaps() {
+        let days = BauhausAPI.recentDays(endingAt: utc("2026-03-02T00:00:00Z")).map(BauhausAPI.dateString(from:))
+        XCTAssertEqual(days, ["2026-03-02", "2026-03-01", "2026-02-28", "2026-02-27", "2026-02-26", "2026-02-25", "2026-02-24"])
+    }
+
+    // Background refresh used to run 6 h after backgrounding, often before the day's publish.
+    func testNextRefreshDateFollowsThePublish() {
+        XCTAssertEqual(BauhausAPI.nextRefreshDate(after: utc("2026-12-15T02:00:00Z")), utc("2026-12-15T04:30:00Z"))
+        XCTAssertEqual(BauhausAPI.nextRefreshDate(after: utc("2026-12-15T05:00:00Z")), utc("2026-12-16T04:30:00Z"))
+    }
+
+    // The screen saver used to wait for a new local date, which comes before the publish in
+    // most time zones, and then showed the previous day's art until the next midnight.
+    func testScreenSaverRevalidatesOnAnInterval() {
+        let loaded = utc("2026-12-15T00:00:00Z")
+        XCTAssertTrue(BauhausAPI.shouldRevalidateToday(lastLoadedAt: nil, now: loaded))
+        XCTAssertFalse(BauhausAPI.shouldRevalidateToday(lastLoadedAt: loaded, now: loaded.addingTimeInterval(60)))
+        XCTAssertTrue(BauhausAPI.shouldRevalidateToday(lastLoadedAt: loaded, now: utc("2026-12-15T04:30:00Z")))
+        XCTAssertTrue(BauhausAPI.shouldRevalidateToday(lastLoadedAt: loaded, now: loaded.addingTimeInterval(-60)))
+    }
+
+    // URLCache only stores responses up to about 5% of its disk size; a day's JPEG is ~5 MB.
+    func testDiskCacheCanHoldADayImage() {
+        XCTAssertGreaterThanOrEqual(BauhausAPI.cacheDiskCapacity / 20, 8 * 1024 * 1024)
+    }
+
     // MARK: - Helpers
+
+    private func utc(_ string: String) -> Date {
+        ISO8601DateFormatter().date(from: string)!
+    }
 
     private func date(year: Int, month: Int, day: Int) -> Date {
         var components = DateComponents()

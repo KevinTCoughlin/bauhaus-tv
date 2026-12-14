@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var viewModel: ArtworkViewModel
     @State private var wallpaperToast: WallpaperToastState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     private enum WallpaperToastState: Equatable {
         case success, saveSuccess, failure(String)
@@ -41,7 +42,7 @@ struct ContentView: View {
         ZStack(alignment: .bottomLeading) {
             // Full-screen artwork with crossfade on URL change
             FadeInAsyncImage(url: viewModel.imageURL)
-                .id(viewModel.imageURL)
+                .id("\(viewModel.imageURL.absoluteString)#\(viewModel.imageRevision)")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .ignoresSafeArea()
@@ -49,8 +50,8 @@ struct ContentView: View {
                 .accessibilityAddTraits(.isImage)
 
             // Past-date indicator (top-leading, safe-area aware)
-            if !Calendar.current.isDateInToday(viewModel.currentDate) {
-                Text(viewModel.currentDate, style: .date)
+            if !viewModel.isViewingToday {
+                Text(viewModel.currentDayText)
                     .font(.subheadline)
                     .fontWeight(.medium)
                     .foregroundStyle(.secondary)
@@ -59,7 +60,7 @@ struct ContentView: View {
                     .background(.ultraThinMaterial, in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding()
-                    .accessibilityLabel("Viewing \(viewModel.currentDate.formatted(date: .long, time: .omitted))")
+                    .accessibilityLabel("Viewing \(viewModel.currentDayText)")
             }
 
             // Loading indicator during navigation
@@ -142,6 +143,11 @@ struct ContentView: View {
         .task {
             await viewModel.load()
         }
+        // Coming back to the app (or out of the screen saver) on a later day: pick up new art
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await viewModel.refresh() }
+        }
     }
 
     // MARK: - Subviews
@@ -206,9 +212,9 @@ struct ContentView: View {
         if let metadata = viewModel.metadata {
             return "Artwork: \(metadata.title) styled after \(metadata.styleArtist), \(metadata.formattedDate)"
         }
-        return Calendar.current.isDateInToday(viewModel.currentDate)
+        return viewModel.isViewingToday
             ? "Today's daily artwork, loading"
-            : "Artwork for \(viewModel.currentDate.formatted(date: .abbreviated, time: .omitted)), loading"
+            : "Artwork for \(viewModel.currentDayText), loading"
     }
 
     /// Parses `bauhaus://open?date=YYYY-MM-DD` or `bauhaus-ios://open?date=YYYY-MM-DD` → Date
@@ -219,7 +225,7 @@ struct ContentView: View {
               let dateStr = components.queryItems?.first(where: { $0.name == "date" })?.value
         else { return nil }
 
-        return BauhausAPI.iso8601DateFormatter.date(from: dateStr)
+        return BauhausAPI.day(from: dateStr)
     }
 }
 

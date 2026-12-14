@@ -29,7 +29,7 @@ MVVM with SwiftUI and `@Observable` (Swift Observation framework, tvOS 17+). Zer
 - **Image format** — `?format=jpeg` on all image URLs. tvOS lacks native AVIF; JPEG is universally safe.
 - **History navigation** — d-pad left/right on Siri Remote navigates between days. `currentDate` drives all URLs. Past dates use `/api/YYYY-MM-DD` and `/api/YYYY-MM-DD.json` routes.
 - **Days are UTC** — the backend publishes one artwork per UTC day at ~04:16 UTC. Day strings, "today" checks and history arithmetic use `BauhausAPI.utcCalendar`, never `Calendar.current`. History is anchored on `published_date` from `/api/today.json`; `date` is the artwork's own date ("ca. 1834–35").
-- **Crossfade** — `FadeInAsyncImage` fades opacity 0→1 over 1.2s on `.onAppear`. Call site uses `.id(viewModel.imageURL)` to force view recreation (and reset opacity) when the URL changes.
+- **Crossfade** — `FadeInAsyncImage` fades opacity 0→1 over 1.2s on `.onAppear`. Call site uses `.id` of the image URL plus `imageRevision` to force view recreation (and reset opacity) when the URL changes or a refresh finds a new day.
 - **Background refresh** — `BGAppRefreshTask` registered at launch, scheduled for just after the next 04:00 UTC publish whenever the app backgrounds. Pre-fetches today's metadata and image so the cache is warm next morning. `ArtworkViewModel.refresh()` runs when the scene becomes active and reloads today's art if a new day was published.
 - **Top Shelf** — `TVTopShelfContentProvider` shows the 7 published days ending at today's `published_date`, with dated image URLs, as `TVTopShelfSectionedItem`s. Each item links to `bauhaus://open?date=YYYY-MM-DD`.
 - **JSON decoding** — API returns snake_case; decoded with `keyDecodingStrategy = .convertFromSnakeCase`.

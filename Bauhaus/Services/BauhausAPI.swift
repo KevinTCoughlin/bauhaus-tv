@@ -17,10 +17,15 @@ final class BauhausAPI: BauhausAPIProtocol {
         session = URLSession(configuration: config)
     }
 
+    /// URLCache only stores a response that fits in about 5% of its disk capacity, and a
+    /// day's JPEG is around 5 MB. At the old 50 MB (a 2.5 MB ceiling) no image was ever
+    /// cached, so every visit and every prefetch downloaded it again. 200 MB allows 10 MB.
+    static let cacheDiskCapacity = 200 * 1024 * 1024
+
     static func configureSharedCache() {
         URLCache.shared = URLCache(
             memoryCapacity: 10 * 1024 * 1024,
-            diskCapacity: 50 * 1024 * 1024,
+            diskCapacity: cacheDiskCapacity,
             diskPath: "bauhaus"
         )
     }
@@ -29,35 +34,101 @@ final class BauhausAPI: BauhausAPIProtocol {
 
     private static let baseURL = URL(string: "https://bauhaus.cascadiacollections.workers.dev")!
 
-    static func imageURL(for date: Date = Date()) -> URL {
-        if Calendar.current.isDateInToday(date) {
-            var components = URLComponents(url: baseURL.appendingPathComponent("api/today"), resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "format", value: "jpeg")]
-            return components.url!
+    static func imageURL(for date: Date = Date(), now: Date = Date()) -> URL {
+        if isToday(date, now: now) {
+            return jpegURL(path: "api/today")
         }
-        var components = URLComponents(url: baseURL.appendingPathComponent("api/\(dateString(from: date))"), resolvingAgainstBaseURL: false)!
+        return imageURL(forDay: date)
+    }
+
+    /// The immutable dated image URL, even for today's date.
+    static func imageURL(forDay date: Date) -> URL {
+        jpegURL(path: "api/\(dateString(from: date))")
+    }
+
+    private static func jpegURL(path: String) -> URL {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "format", value: "jpeg")]
         return components.url!
     }
 
-    static func metadataURL(for date: Date = Date()) -> URL {
-        if Calendar.current.isDateInToday(date) {
+    static func metadataURL(for date: Date = Date(), now: Date = Date()) -> URL {
+        if isToday(date, now: now) {
             return baseURL.appendingPathComponent("api/today.json")
         }
         return baseURL.appendingPathComponent("api/\(dateString(from: date)).json")
+    }
+
+    // MARK: - Days
+
+    /// The backend publishes one artwork per UTC calendar day, and every date in its URLs
+    /// and metadata is that UTC day. Using the viewer's local calendar instead skipped or
+    /// repeated a day whenever the local date and the UTC date differ.
+    static let utcCalendar: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .gmt
+        return cal
+    }()
+
+    static func isToday(_ date: Date, now: Date = Date()) -> Bool {
+        utcCalendar.isDate(date, inSameDayAs: now)
     }
 
     static func dateString(from date: Date) -> String {
         iso8601DateFormatter.string(from: date)
     }
 
-    /// Cached POSIX date formatter for YYYY-MM-DD strings.
+    /// Parses a YYYY-MM-DD day to UTC midnight. Rejects strings that don't round-trip.
+    static func day(from string: String) -> Date? {
+        guard let date = iso8601DateFormatter.date(from: string),
+              dateString(from: date) == string
+        else { return nil }
+        return date
+    }
+
+    /// Cached POSIX date formatter for YYYY-MM-DD strings, in UTC like the backend.
     static let iso8601DateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = utcCalendar
+        f.timeZone = .gmt
         return f
     }()
+
+    /// generate.yml publishes at 04:00 UTC and is done by about 04:16.
+    static let publishTimeUTC = DateComponents(hour: 4, minute: 30)
+
+    /// The newest day that should be published at `now`, for when /api/today.json can't be read.
+    static func expectedLatestDay(now: Date = Date()) -> Date {
+        let today = utcCalendar.startOfDay(for: now)
+        guard let publish = utcCalendar.date(byAdding: publishTimeUTC, to: today),
+              now < publish
+        else { return today }
+        return utcCalendar.date(byAdding: .day, value: -1, to: today) ?? today
+    }
+
+    /// The `count` published days ending at `latest`, newest first.
+    static func recentDays(endingAt latest: Date, count: Int = 7) -> [Date] {
+        let day = utcCalendar.startOfDay(for: latest)
+        return (0..<max(count, 0)).compactMap { utcCalendar.date(byAdding: .day, value: -$0, to: day) }
+    }
+
+    /// When background refresh should next run: just after the next publish, so it warms
+    /// the cache with the new day rather than re-reading the one already shown.
+    static func nextRefreshDate(after now: Date) -> Date {
+        utcCalendar.nextDate(after: now, matching: publishTimeUTC, matchingPolicy: .nextTime)
+            ?? now.addingTimeInterval(6 * 3600)
+    }
+
+    /// How often the screen saver revalidates /api/today. The art changes at 04:00 UTC (or a
+    /// 10:00 retry), not at local midnight; with the ETag an unchanged image costs a 304.
+    static let todayRevalidationInterval: TimeInterval = 30 * 60
+
+    static func shouldRevalidateToday(lastLoadedAt: Date?, now: Date) -> Bool {
+        guard let lastLoadedAt else { return true }
+        return now < lastLoadedAt || now.timeIntervalSince(lastLoadedAt) >= todayRevalidationInterval
+    }
 
     // MARK: - Errors
 

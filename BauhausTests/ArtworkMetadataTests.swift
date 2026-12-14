@@ -46,7 +46,8 @@ final class ArtworkMetadataTests: XCTestCase {
         XCTAssertEqual(metadata.formattedDate, "not-a-date")
     }
 
-    func testDecodingFailsWithMissingRequiredField() {
+    // A day's image exists whatever its metadata says, so odd metadata must not fail the day.
+    func testMissingFieldFallsBackInsteadOfFailing() throws {
         let json = Data("""
         {
             "title": "Test",
@@ -56,6 +57,49 @@ final class ArtworkMetadataTests: XCTestCase {
         }
         """.utf8)
 
-        XCTAssertThrowsError(try decoder.decode(ArtworkMetadata.self, from: json))
+        let metadata = try decoder.decode(ArtworkMetadata.self, from: json)
+        XCTAssertEqual(metadata.title, "Test")
+        XCTAssertEqual(metadata.styleArtist, "")
+    }
+
+    func testNullAndNonStringFieldsFallBack() throws {
+        let json = Data("""
+        {"title": null, "artist": 42, "date": null, "style_title": "", "style_artist": "Hokusai"}
+        """.utf8)
+
+        let metadata = try decoder.decode(ArtworkMetadata.self, from: json)
+        XCTAssertEqual(metadata.title, "Untitled")
+        XCTAssertEqual(metadata.artist, "")
+        XCTAssertEqual(metadata.date, "")
+        XCTAssertEqual(metadata.styleArtist, "Hokusai")
+        XCTAssertNil(metadata.publishedDate)
+    }
+
+    func testNonObjectStillFails() {
+        XCTAssertThrowsError(try decoder.decode(ArtworkMetadata.self, from: Data("[]".utf8)))
+    }
+
+    // `date` is the artwork's own date; the day shown is the UTC publish day.
+    func testFormattedDateUsesPublishedDate() throws {
+        let json = Data("""
+        {"title": "Evening Rain", "artist": "Hiroshige", "date": "ca. 1834–35",
+         "style_title": "Wheat Field", "style_artist": "Van Gogh", "published_date": "2026-12-14"}
+        """.utf8)
+
+        let metadata = try decoder.decode(ArtworkMetadata.self, from: json)
+        XCTAssertEqual(metadata.date, "ca. 1834–35")
+        XCTAssertEqual(metadata.publishedDate, "2026-12-14")
+        XCTAssertEqual(metadata.formattedDate, "Dec 14")
+    }
+
+    func testFormattedPublishedDateIgnoresLocalTimeZone() throws {
+        let saved = NSTimeZone.default
+        defer { NSTimeZone.default = saved }
+        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+
+        let metadata = ArtworkMetadata(
+            title: "T", artist: "A", date: "", styleTitle: "S", styleArtist: "SA", publishedDate: "2026-12-14"
+        )
+        XCTAssertEqual(metadata.formattedDate, "Dec 14")
     }
 }

@@ -33,6 +33,8 @@
 		CAFE005A0000000000000000 /* BauhausScreenSaverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE00650000000000000000 /* BauhausScreenSaverView.swift */; };
 		CAFE005B0000000000000000 /* BauhausAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE001B0000000000000000 /* BauhausAPI.swift */; };
 		CAFE005C0000000000000000 /* ArtworkMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE001A0000000000000000 /* ArtworkMetadata.swift */; };
+		CAFE00780000000000000000 /* BauhausAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE001B0000000000000000 /* BauhausAPI.swift */; };
+		CAFE00790000000000000000 /* ArtworkMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE001A0000000000000000 /* ArtworkMetadata.swift */; };
 		CAFE005D0000000000000000 /* ScreenSaver.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CAFE00600000000000000000 /* ScreenSaver.framework */; };
 		FBB108A425BB2237ECD952A6 /* WallpaperService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 198A104CE525589D3D668BA4 /* WallpaperService.swift */; };
 /* End PBXBuildFile section */
@@ -457,6 +459,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				CAFE002C0000000000000000 /* TopShelfProvider.swift in Sources */,
+				CAFE00780000000000000000 /* BauhausAPI.swift in Sources */,
+				CAFE00790000000000000000 /* ArtworkMetadata.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -48,6 +48,9 @@ private func handleBackgroundRefresh(task: BGAppRefreshTask) {
     let fetch = Task {
         do {
             _ = try await BauhausAPI.shared.fetchMetadata()
+            // Warm the image too: it's what the morning launch waits on, and with the
+            // ETag a cached copy only needs a 304 to revalidate.
+            await BauhausAPI.shared.prefetchImage(for: Date())
             completeOnce(true)
         } catch {
             completeOnce(false)
@@ -62,7 +65,8 @@ private func handleBackgroundRefresh(task: BGAppRefreshTask) {
 
 private func scheduleRefresh() {
     let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
-    // Aim for ~6 hours from now; system will honour when resources allow
-    request.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+    // Just after the next 04:00 UTC publish, so the refresh fetches the new day instead of
+    // re-reading the one already on screen. The system runs it when resources allow.
+    request.earliestBeginDate = BauhausAPI.nextRefreshDate(after: Date())
     try? BGTaskScheduler.shared.submit(request)
 }

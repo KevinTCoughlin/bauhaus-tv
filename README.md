@@ -10,8 +10,8 @@ A tvOS, iOS, and macOS app that displays the daily Bauhaus stylized artwork full
 - **Set as wallpaper** — long press or right-click on macOS to set the current artwork as your desktop wallpaper
 - Top Shelf Extension: last 7 days shown on the Apple TV home screen
 - macOS Screen Saver: daily artwork as your screen saver
-- 50 MB protocol-aware disk cache via URLCache
-- Background refresh (tvOS): asks the system to pre-fetch metadata after roughly 6 hours
+- 200 MB protocol-aware disk cache via URLCache
+- Background refresh (tvOS): asks the system to pre-fetch the new day just after the 04:00 UTC publish
 
 ## Platforms
 

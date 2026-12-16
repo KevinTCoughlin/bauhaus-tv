@@ -81,7 +81,7 @@ struct ContentView: View {
             // Error overlay
             if let errorMessage = viewModel.error, viewModel.metadata == nil, !viewModel.isLoading {
                 ErrorOverlay(message: errorMessage, isNotYetGenerated: viewModel.isNotYetGenerated) {
-                    Task { await viewModel.load() }
+                    Task { await viewModel.retry() }
                 }
             }
 

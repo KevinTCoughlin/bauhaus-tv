@@ -129,7 +129,162 @@ final class BauhausAPITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(BauhausAPI.cacheDiskCapacity / 20, 8 * 1024 * 1024)
     }
 
+    // MARK: - Archive index
+
+    func testArchiveURLAsksForOnePageOfEveryDay() {
+        XCTAssertEqual(
+            BauhausAPI.archiveURL.absoluteString,
+            "https://bauhaus.cascadiacollections.workers.dev/api/archive?limit=1000"
+        )
+    }
+
+    // The live response on 2026-12-16 (shortened): newest first, `oldest` since bauhaus#229.
+    func testArchiveDecodesTheLiveShape() throws {
+        let index = try archive("""
+        {"dates":["2026-12-16","2026-12-15","2026-11-10","2026-11-09"],"count":4,"total":4,"oldest":"2026-11-09"}
+        """)
+        XCTAssertEqual(index.days.map(BauhausAPI.dateString(from:)), ["2026-11-09", "2026-11-10", "2026-12-15", "2026-12-16"])
+        XCTAssertTrue(index.isComplete)
+        XCTAssertEqual(BauhausAPI.dateString(from: index.start(now: utc("2026-12-16T12:00:00Z"))), "2026-11-09")
+    }
+
+    // One bad entry dropped the whole index, and with it every gap the app knew about.
+    func testArchiveDropsBadEntriesNotTheIndex() throws {
+        let index = try archive("""
+        {"dates":["2026-12-02", 20261201, null, "2026-12-1", " 2026-11-30", "2026-02-30", {"d":1}, ["x"],
+                  "2026-11-29", "2026-12-02", "2026-11-28T00:00:00Z"]}
+        """)
+        XCTAssertEqual(index.days.map(BauhausAPI.dateString(from:)), ["2026-11-29", "2026-12-02"])
+    }
+
+    func testArchiveWithoutDatesIsEmptyNotAnError() throws {
+        XCTAssertEqual(try archive("{}").days, [])
+        XCTAssertEqual(try archive(#"{"dates": "2026-12-01"}"#).days, [])
+        XCTAssertThrowsError(try archive("[]"))
+    }
+
+    func testArchiveWithANextPageIsIncomplete() throws {
+        XCTAssertFalse(try archive(#"{"dates":["2026-12-01"],"next":"/api/archive?limit=1000&before=2026-12-01"}"#).isComplete)
+        XCTAssertTrue(try archive(#"{"dates":["2026-12-01"],"next":""}"#).isComplete)
+        XCTAssertTrue(try archive(#"{"dates":["2026-12-01"],"next":null}"#).isComplete)
+    }
+
+    // bauhaus-android#208: the archive's start comes from `oldest`, believed only when it is an
+    // exact day between the service's creation and today.
+    func testArchiveStartIsValidated() throws {
+        let now = utc("2026-12-16T12:00:00Z")
+        func start(_ oldest: String) throws -> String {
+            BauhausAPI.dateString(from: try archive(#"{"dates":["2026-12-16"],"next":"/x","oldest":\#(oldest)}"#).start(now: now))
+        }
+        XCTAssertEqual(try start(#""2026-10-01""#), "2026-10-01", "a backfill moves the start back")
+        XCTAssertEqual(try start(#""2026-03-14""#), "2026-03-14")
+        XCTAssertEqual(try start(#""2026-03-13""#), "2026-11-09", "before the service existed")
+        XCTAssertEqual(try start(#""2026-12-17""#), "2026-11-09", "in the future")
+        XCTAssertEqual(try start(#""2026-12-16""#), "2026-12-16")
+        XCTAssertEqual(try start(#""2026-10-1""#), "2026-11-09")
+        XCTAssertEqual(try start(#""2026-02-30""#), "2026-11-09")
+        XCTAssertEqual(try start(#"" 2026-10-01""#), "2026-11-09")
+        XCTAssertEqual(try start("20261001"), "2026-11-09")
+        XCTAssertEqual(try start("null"), "2026-11-09")
+    }
+
+    func testCompleteArchiveWithoutOldestStartsAtItsFirstDay() throws {
+        let now = utc("2026-12-16T12:00:00Z")
+        XCTAssertEqual(BauhausAPI.dateString(from: try archive(#"{"dates":["2026-12-16","2026-11-20"]}"#).start(now: now)), "2026-11-20")
+        XCTAssertEqual(BauhausAPI.dateString(from: try archive(#"{"dates":[]}"#).start(now: now)), "2026-11-09")
+    }
+
+    // A failed pipeline run leaves a day with no art; stepping lands on the days either side.
+    func testArchiveStepsOverMissingDays() {
+        let index = ArchiveIndex(days: ["2026-11-09", "2026-11-10", "2026-11-14", "2026-11-15"].map(day))
+        let start = day("2026-11-09")
+        XCTAssertEqual(index.day(before: day("2026-11-14"), start: start), day("2026-11-10"))
+        XCTAssertEqual(index.day(before: day("2026-11-12"), start: start), day("2026-11-10"), "from a missing day")
+        XCTAssertNil(index.day(before: day("2026-11-09"), start: start))
+        XCTAssertNil(index.day(before: day("2026-11-10"), start: day("2026-11-10")))
+        XCTAssertEqual(index.day(after: day("2026-11-10")), day("2026-11-14"))
+        XCTAssertEqual(index.day(after: utc("2026-11-10T23:59:59Z")), day("2026-11-14"), "any time on the day")
+        XCTAssertNil(index.day(after: day("2026-11-15")))
+    }
+
+    // Older than an incomplete page's oldest day, the days aren't known: step one at a time.
+    func testIncompleteArchiveStepsDailyPastItsPage() {
+        let index = ArchiveIndex(days: ["2026-11-20", "2026-11-22"].map(day), isComplete: false)
+        let start = day("2026-11-09")
+        XCTAssertEqual(index.day(before: day("2026-11-22"), start: start), day("2026-11-20"))
+        XCTAssertEqual(index.day(before: day("2026-11-20"), start: start), day("2026-11-19"))
+        XCTAssertEqual(index.day(before: day("2026-11-10"), start: start), day("2026-11-09"))
+        XCTAssertNil(index.day(before: day("2026-11-09"), start: start))
+    }
+
+    // Top Shelf showed a blank tile for a day a failed run skipped.
+    func testRecentDaysFromTheArchiveSkipMissingDays() {
+        let index = ArchiveIndex(days: ["2026-12-01", "2026-12-03", "2026-12-04", "2026-12-06"].map(day))
+        XCTAssertEqual(
+            index.recentDays(endingAt: day("2026-12-06"), count: 3).map(BauhausAPI.dateString(from:)),
+            ["2026-12-06", "2026-12-04", "2026-12-03"]
+        )
+        // Read before today's publish: today's day still leads.
+        XCTAssertEqual(
+            index.recentDays(endingAt: day("2026-12-07"), count: 3).map(BauhausAPI.dateString(from:)),
+            ["2026-12-07", "2026-12-06", "2026-12-04"]
+        )
+        XCTAssertEqual(index.recentDays(endingAt: day("2026-12-06"), count: 0), [])
+        XCTAssertEqual(index.recentDays(endingAt: day("2026-12-06"), count: -1), [])
+        XCTAssertEqual(index.recentDays(endingAt: day("2026-12-01")).map(BauhausAPI.dateString(from:)), ["2026-12-01"])
+    }
+
+    /// Seeded fuzz: random JSON values where the archive fields belong never crash the decode,
+    /// and whatever decodes is sorted, unique, UTC midnight, and starts at a believable day.
+    func testArchiveDecodeFuzz() {
+        var rng = SplitMix64(seed: 0xA2C_41E)
+        let now = utc("2026-12-16T12:00:00Z")
+        let cases = ProcessInfo.processInfo.environment["PROPERTY_CASES"].flatMap(Int.init) ?? 2_000
+        for index in 0..<cases {
+            var fields: [String] = []
+            if rng.next() % 4 != 0 {
+                let entries = (0..<Int(rng.next() % 12)).map { _ in Self.fuzzValue(&rng, depth: 1) }
+                fields.append(#""dates":"# + (rng.next() % 8 == 0 ? Self.fuzzValue(&rng, depth: 0) : "[\(entries.joined(separator: ","))]"))
+            }
+            if rng.next() % 2 == 0 { fields.append(#""next":"# + Self.fuzzValue(&rng, depth: 0)) }
+            if rng.next() % 2 == 0 { fields.append(#""oldest":"# + Self.fuzzValue(&rng, depth: 0)) }
+            let json = "{\(fields.joined(separator: ","))}"
+            guard let decoded = try? archive(json) else { continue }
+            XCTAssertEqual(decoded.days, decoded.days.sorted(), json)
+            XCTAssertEqual(Set(decoded.days).count, decoded.days.count, json)
+            XCTAssertTrue(decoded.days.allSatisfy { BauhausAPI.utcCalendar.startOfDay(for: $0) == $0 }, json)
+            let start = decoded.start(now: now)
+            XCTAssertTrue(start == BauhausAPI.archiveStart
+                || (start >= BauhausAPI.archiveStartFloor && start <= now), "case \(index): \(json)")
+        }
+    }
+
+    static func fuzzValue(_ rng: inout SplitMix64, depth: Int) -> String {
+        let days = ["2026-11-09", "2026-12-16", "2026-03-14", "2026-03-13", "2027-01-01", "2026-02-29",
+                    "2026-1-09", "0000-00-00", "9999-12-31", "2026-11-09T00:00:00Z", "", " 2026-11-10", "2026-11-10 "]
+        switch rng.next() % 9 {
+        case 0, 1, 2: return "\"\(days[Int(rng.next() % UInt64(days.count))])\""
+        case 3: return String(Int64(bitPattern: rng.next()) % 100_000_000)
+        case 4: return "null"
+        case 5: return rng.next() % 2 == 0 ? "true" : "1e400"
+        case 6: return depth > 0 ? "[\(fuzzValue(&rng, depth: depth - 1))]" : "[]"
+        case 7: return depth > 0 ? "{\"dates\":\(fuzzValue(&rng, depth: depth - 1))}" : "{}"
+        default:
+            let scalars = (0..<Int(rng.next() % 12)).compactMap { _ in UnicodeScalar(UInt32(rng.next() % 0x2FF)) }
+                .filter { $0 != "\"" && $0 != "\\" && $0.value >= 0x20 }
+            return "\"\(String(String.UnicodeScalarView(scalars)))\""
+        }
+    }
+
     // MARK: - Helpers
+
+    private func archive(_ json: String) throws -> ArchiveIndex {
+        try JSONDecoder().decode(ArchiveIndex.self, from: Data(json.utf8))
+    }
+
+    private func day(_ string: String) -> Date {
+        BauhausAPI.day(from: string)!
+    }
 
     private func utc(_ string: String) -> Date {
         ISO8601DateFormatter().date(from: string)!

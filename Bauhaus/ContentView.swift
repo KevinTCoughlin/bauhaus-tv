@@ -37,7 +37,7 @@ struct ContentView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 360)
+                .frame(height: 440)
             }
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
@@ -74,10 +74,23 @@ struct ContentView: View {
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
+                    // The source artwork's credit: the style artist alone read as its painter.
+                    if !metadata.creditLine.isEmpty {
+                        Text(metadata.creditLine)
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                    }
                     Text(metadata.caption)
                         .font(.title3)
                         .foregroundStyle(.white.opacity(0.8))
                         .lineLimit(1)
+                    if !metadata.sourceLine.isEmpty {
+                        Text(metadata.sourceLine)
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, 80)
                 .padding(.bottom, 80)
@@ -90,7 +103,7 @@ struct ContentView: View {
             // Error overlay
             if let errorMessage = viewModel.error, viewModel.metadata == nil, !viewModel.isLoading {
                 ErrorOverlay(message: errorMessage, isNotYetGenerated: viewModel.isNotYetGenerated) {
-                    Task { await viewModel.load() }
+                    Task { await viewModel.retry() }
                 }
             }
         }
@@ -198,9 +211,12 @@ private struct ErrorOverlay: View {
     vm.metadata = ArtworkMetadata(
         title: "The Bedroom",
         artist: "Vincent van Gogh",
-        date: "1888-10-16",
+        date: "1888",
         styleTitle: "Suprematism",
-        styleArtist: "Kazimir Malevich"
+        styleArtist: "Kazimir Malevich",
+        publishedDate: "2026-12-16",
+        source: "met",
+        license: "CC0-1.0"
     )
     return ContentView(viewModel: vm)
 }

@@ -60,19 +60,24 @@ final class HistoryNavigationTests: XCTestCase {
         XCTAssertNotEqual(viewModel.imageURL, todayURL)
     }
 
-    // MARK: - canGoBack boundary (7-day window)
+    // MARK: - canGoBack boundary (archive start)
 
-    func testCannotGoBackBeyondSevenDays() {
-        // Navigate back 6 times (today + 6 = 7 days)
+    // Dec 15 back to the archive's first day, Nov 9, is 36 steps. History used to stop at 6.
+    func testCanGoBackPastAWeekToTheArchiveStart() {
         for _ in 0..<6 {
             viewModel.goToPreviousDay()
         }
-        XCTAssertFalse(viewModel.canGoBack, "Should not be able to go beyond 7-day window")
+        XCTAssertTrue(viewModel.canGoBack)
+        for _ in 0..<30 {
+            viewModel.goToPreviousDay()
+        }
+        XCTAssertEqual(BauhausAPI.dateString(from: viewModel.currentDate), "2026-11-09")
+        XCTAssertFalse(viewModel.canGoBack, "Nothing is published before the archive start")
     }
 
     func testGoToPreviousDayStopsAtBoundary() {
         // Navigate to boundary
-        for _ in 0..<6 {
+        for _ in 0..<36 {
             viewModel.goToPreviousDay()
         }
         let dateAtBoundary = viewModel.currentDate

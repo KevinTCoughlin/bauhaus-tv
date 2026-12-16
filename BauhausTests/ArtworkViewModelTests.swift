@@ -119,14 +119,18 @@ final class ArtworkViewModelDayTests: XCTestCase {
         XCTAssertFalse(viewModel.canGoForward)
     }
 
-    func testHistoryWindowIsSevenPublishedDays() async {
+    // History stopped after 7 days; bauhaus-android and the web day viewer reach the whole archive.
+    func testHistoryReachesTheWholeArchive() async {
         let clock = TestClock("2026-12-15T02:00:00Z")
         let viewModel = ArtworkViewModel(api: ClockedMockAPI(latest: "2026-12-14"), now: { clock.now })
         await viewModel.load()
 
         for _ in 0..<6 { viewModel.goToPreviousDay() }
-
         XCTAssertEqual(BauhausAPI.dateString(from: viewModel.currentDate), "2026-12-08")
+        XCTAssertTrue(viewModel.canGoBack)
+
+        for _ in 0..<40 { viewModel.goToPreviousDay() }
+        XCTAssertEqual(BauhausAPI.dateString(from: viewModel.currentDate), "2026-11-09")
         XCTAssertFalse(viewModel.canGoBack)
     }
 
@@ -302,72 +306,6 @@ final class ArtworkViewModelDayTests: XCTestCase {
 
     private func day(_ string: String) -> Date {
         BauhausAPI.day(from: string)!
-    }
-}
-
-/// Deterministic generator for the seeded property tests.
-private struct SplitMix64 {
-    var state: UInt64
-
-    init(seed: UInt64) { state = seed }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-}
-
-private final class TestClock {
-    var now: Date
-
-    init(_ iso8601: String) {
-        now = ISO8601DateFormatter().date(from: iso8601)!
-    }
-}
-
-/// Serves one artwork per UTC day up to `latest`, like the backend.
-private final class ClockedMockAPI: BauhausAPIProtocol, @unchecked Sendable {
-    var latest: String
-    let artworkDate: String
-    private let lock = NSLock()
-    private var completed = 0
-    private var cancelled = 0
-
-    init(latest: String, artworkDate: String = "ca. 1834–35") {
-        self.latest = latest
-        self.artworkDate = artworkDate
-    }
-
-    var completedPrefetches: Int { lock.withLock { completed } }
-    var cancelledPrefetches: Int { lock.withLock { cancelled } }
-    /// Past days asked for that have no art: before the archive, or after the latest day
-    /// without being a request for today.
-    var outOfRangeRequests: [String] { lock.withLock { outOfRange } }
-    private var outOfRange: [String] = []
-
-    func fetchMetadata(for date: Date) async throws -> ArtworkMetadata {
-        let requested = BauhausAPI.dateString(from: date)
-        if date < BauhausAPI.archiveStart {
-            lock.withLock { outOfRange.append(requested) }
-            throw BauhausAPI.APIError.notFound
-        }
-        // The view model asks for "today" with the current date; serve the latest day.
-        let day = requested > latest ? latest : requested
-        return ArtworkMetadata(
-            title: "Art \(day)", artist: "Artist", date: artworkDate,
-            styleTitle: "Style", styleArtist: "Style Artist", publishedDate: day
-        )
-    }
-
-    func prefetchImage(for date: Date) async {
-        try? await Task.sleep(nanoseconds: 1_000_000)
-        let wasCancelled = Task.isCancelled
-        lock.withLock {
-            if wasCancelled { cancelled += 1 } else { completed += 1 }
-        }
     }
 }
 

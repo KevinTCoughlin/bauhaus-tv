@@ -5,8 +5,8 @@ A tvOS, iOS, and macOS app that displays the daily Bauhaus stylized artwork full
 ## Features
 
 - Full-screen daily artwork (landscape photo + style transfer)
-- **History navigation** — swipe (iOS/macOS) or d-pad (tvOS) to browse past days
-- Metadata overlay: title, style artist, date (toggle with tap or Play/Pause)
+- **History navigation** — swipe (iOS/macOS) or d-pad (tvOS) to browse the whole archive, stepping over days with no art
+- Metadata overlay: title, artist, style, date, collection and license (toggle with Play/Pause)
 - **Set as wallpaper** — long press or right-click on macOS to set the current artwork as your desktop wallpaper
 - Top Shelf Extension: last 7 days shown on the Apple TV home screen
 - macOS Screen Saver: daily artwork as your screen saver
@@ -101,6 +101,7 @@ Consumes the public Cloudflare Workers API:
 | `/api/today.json` | Metadata (title, artist, style info, date) |
 | `/api/YYYY-MM-DD?format=jpeg` | Past date image (1-year immutable cache) |
 | `/api/YYYY-MM-DD.json` | Past date metadata |
+| `/api/archive?limit=1000` | Published days and the archive's first day |
 
 ## Bundle IDs
 

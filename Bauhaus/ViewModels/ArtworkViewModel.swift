@@ -21,6 +21,10 @@ final class ArtworkViewModel {
     /// True while the screen shows today's artwork rather than a chosen past day.
     private var followsLatest = true
 
+    /// The published days from /api/archive. Until it is read (or when it can't be), history
+    /// steps one day at a time back to `BauhausAPI.archiveStart`.
+    private var archive: ArchiveIndex?
+
     private let api: any BauhausAPIProtocol
     private let now: () -> Date
     private var loadTask: Task<Void, Never>?
@@ -44,10 +48,26 @@ final class ArtworkViewModel {
 
     var canGoForward: Bool { !isViewingToday }
 
-    var canGoBack: Bool {
-        let cal = BauhausAPI.utcCalendar
-        guard let weekStart = cal.date(byAdding: .day, value: -6, to: anchorDay) else { return false }
-        return displayedDay > max(weekStart, BauhausAPI.archiveStart)
+    /// History reaches back to the archive's first day, like bauhaus-android's pager and the
+    /// web day viewer. It used to stop after 7 days, the Top Shelf's span.
+    var canGoBack: Bool { previousDay(before: displayedDay) != nil }
+
+    /// The first day there is art for: the archive's `oldest` once read.
+    private var archiveStartDay: Date {
+        archive?.start(now: now()) ?? BauhausAPI.archiveStart
+    }
+
+    /// The published day before `day`: the archive's previous entry, stepping over days a failed
+    /// run left without art, or the day before when the archive hasn't been read.
+    private func previousDay(before day: Date) -> Date? {
+        let start = archiveStartDay
+        if let archive {
+            return archive.day(before: day, start: start)
+        }
+        guard let previous = BauhausAPI.utcCalendar.date(byAdding: .day, value: -1, to: day),
+              previous >= start
+        else { return nil }
+        return previous
     }
 
     /// The newest day there is art for: the published day of /api/today.json once known.
@@ -66,18 +86,23 @@ final class ArtworkViewModel {
     // MARK: - Navigation
 
     func goToPreviousDay() {
-        guard canGoBack,
-              let prev = BauhausAPI.utcCalendar.date(byAdding: .day, value: -1, to: displayedDay) else { return }
+        guard let prev = previousDay(before: displayedDay) else { return }
         navigateTo(date: prev)
     }
 
     func goToNextDay() {
-        guard canGoForward,
-              let next = BauhausAPI.utcCalendar.date(byAdding: .day, value: 1, to: displayedDay) else { return }
-        if next >= anchorDay {
-            returnToToday()
+        guard canGoForward else { return }
+        // With the archive read, nothing listed after this day means the latest day is next.
+        let next: Date?
+        if let archive {
+            next = archive.day(after: displayedDay)
         } else {
+            next = BauhausAPI.utcCalendar.date(byAdding: .day, value: 1, to: displayedDay)
+        }
+        if let next, next < anchorDay {
             navigateTo(date: next)
+        } else {
+            returnToToday()
         }
     }
 
@@ -91,7 +116,7 @@ final class ArtworkViewModel {
     /// showing it again. Days before the archive starts have no art, so those links are ignored.
     func open(day: Date) {
         let day = BauhausAPI.utcCalendar.startOfDay(for: day)
-        guard day >= BauhausAPI.archiveStart else { return }
+        guard day >= archiveStartDay else { return }
         if day >= anchorDay {
             // Already showing today's art: reloading it would only blank the screen.
             if isViewingToday, metadata != nil { return }
@@ -148,6 +173,8 @@ final class ArtworkViewModel {
         guard isActive(loadID, for: requestedDate) else { return }
         isLoading = false
         if isInitialLoad(requestedDate: requestedDate) {
+            // Read once per launch; a refresh that finds a new day reads it again.
+            if archive == nil { await loadArchive() }
             await prefetchHistory()
         }
     }
@@ -155,7 +182,13 @@ final class ArtworkViewModel {
     /// Re-reads today's metadata when the app becomes active again. A TV left on the app, or
     /// resumed the next morning, otherwise kept showing the day it first loaded.
     func refresh() async {
-        guard followsLatest, metadata != nil, !isLoading else { return }
+        guard followsLatest, !isLoading else { return }
+        // "Not ready yet, check back after 4 AM UTC", or offline at launch: checking back by
+        // returning to the app left the error up until Retry was pressed.
+        guard metadata != nil else {
+            await retry()
+            return
+        }
         let requestedDate = now()
         guard let result = try? await api.fetchMetadata(for: requestedDate),
               followsLatest, !isLoading, !Task.isCancelled
@@ -168,7 +201,25 @@ final class ArtworkViewModel {
         recordLatest(from: result, requestedDate: requestedDate)
         if changed {
             imageRevision += 1
+            // The index was read before this day was published.
+            await loadArchive()
         }
+    }
+
+    /// Loads the shown day again after an error (the Retry button, or a return to the app).
+    /// The image failed along with the metadata and its URL hasn't changed, so the image view
+    /// gets a new identity too: Retry used to bring back the caption over a broken image.
+    func retry() async {
+        guard error != nil, !isLoading else { return }
+        if followsLatest { currentDate = now() }
+        await load()
+        if metadata != nil { imageRevision += 1 }
+    }
+
+    /// Reads /api/archive. A failure keeps what was read before, or day-by-day stepping.
+    private func loadArchive() async {
+        guard let index = try? await api.fetchArchive(), !Task.isCancelled else { return }
+        archive = index
     }
 
     private func shouldFetch(for requestedDate: Date) -> Bool {
@@ -195,15 +246,18 @@ final class ArtworkViewModel {
         return isLatest || BauhausAPI.isToday(requestedDate, now: now())
     }
 
-    /// Prefetch metadata + images for the 6 days before the latest so navigation is instant.
+    /// Prefetch metadata + images for the 6 published days before the latest so navigation is
+    /// instant. Deeper history loads on demand.
     ///
     /// Each fetch is its own group task. `async let _ =` children are cancelled as soon as
     /// their scope ends, which used to abort every prefetch the moment it started.
     private func prefetchHistory() async {
-        let cal = BauhausAPI.utcCalendar
-        let days = (1...6)
-            .compactMap { cal.date(byAdding: .day, value: -$0, to: anchorDay) }
-            .filter { $0 >= BauhausAPI.archiveStart }
+        var days: [Date] = []
+        var day = anchorDay
+        while days.count < 6, let previous = previousDay(before: day) {
+            days.append(previous)
+            day = previous
+        }
         await withTaskGroup(of: Void.self) { group in
             for date in days {
                 group.addTask { [api] in _ = try? await api.fetchMetadata(for: date) }

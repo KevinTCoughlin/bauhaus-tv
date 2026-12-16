@@ -46,13 +46,15 @@ final class ArtworkViewModel {
 
     var canGoBack: Bool {
         let cal = BauhausAPI.utcCalendar
-        guard let earliest = cal.date(byAdding: .day, value: -6, to: anchorDay) else { return false }
-        return displayedDay > earliest
+        guard let weekStart = cal.date(byAdding: .day, value: -6, to: anchorDay) else { return false }
+        return displayedDay > max(weekStart, BauhausAPI.archiveStart)
     }
 
     /// The newest day there is art for: the published day of /api/today.json once known.
+    /// Until then (or when it can't be read), the day the 04:30 UTC publish says is newest:
+    /// the UTC date before the clock's until the publish, or one step back repeats today's art.
     private var anchorDay: Date {
-        latestArtworkDate ?? BauhausAPI.utcCalendar.startOfDay(for: now())
+        latestArtworkDate ?? BauhausAPI.expectedLatestDay(now: now())
     }
 
     /// The day on screen. Today shows the latest published day, which is the previous UTC
@@ -81,6 +83,22 @@ final class ArtworkViewModel {
 
     func returnToToday() {
         navigateTo(date: now())
+    }
+
+    /// Opens a day from a deep link (the Top Shelf tiles). The latest published day, or any day
+    /// after it, is today's art. Before the 04:30 UTC publish the "Today" tile is the previous
+    /// UTC date, and opening it as a past day labelled today's art as history, with "next"
+    /// showing it again. Days before the archive starts have no art, so those links are ignored.
+    func open(day: Date) {
+        let day = BauhausAPI.utcCalendar.startOfDay(for: day)
+        guard day >= BauhausAPI.archiveStart else { return }
+        if day >= anchorDay {
+            // Already showing today's art: reloading it would only blank the screen.
+            if isViewingToday, metadata != nil { return }
+            returnToToday()
+        } else {
+            navigateTo(date: day)
+        }
     }
 
     func navigateTo(date: Date) {
@@ -183,7 +201,9 @@ final class ArtworkViewModel {
     /// their scope ends, which used to abort every prefetch the moment it started.
     private func prefetchHistory() async {
         let cal = BauhausAPI.utcCalendar
-        let days = (1...6).compactMap { cal.date(byAdding: .day, value: -$0, to: anchorDay) }
+        let days = (1...6)
+            .compactMap { cal.date(byAdding: .day, value: -$0, to: anchorDay) }
+            .filter { $0 >= BauhausAPI.archiveStart }
         await withTaskGroup(of: Void.self) { group in
             for date in days {
                 group.addTask { [api] in _ = try? await api.fetchMetadata(for: date) }

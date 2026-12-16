@@ -6,9 +6,13 @@ final class HistoryNavigationTests: XCTestCase {
 
     private var viewModel: ArtworkViewModel!
 
+    /// Midday UTC on a fixed day, and an offline API. With the real clock these tests changed
+    /// meaning between 00:00 and 04:30 UTC, and every navigation hit the live Worker.
+    private static let now = ISO8601DateFormatter().date(from: "2026-12-15T12:00:00Z")!
+
     override func setUp() {
         super.setUp()
-        viewModel = ArtworkViewModel()
+        viewModel = ArtworkViewModel(api: OfflineAPI(), now: { Self.now })
     }
 
     override func tearDown() {
@@ -19,7 +23,7 @@ final class HistoryNavigationTests: XCTestCase {
     // MARK: - Initial state
 
     func testStartsOnToday() {
-        XCTAssertTrue(Calendar.current.isDateInToday(viewModel.currentDate))
+        XCTAssertTrue(BauhausAPI.isToday(viewModel.currentDate, now: Self.now))
     }
 
     func testCannotGoForwardFromToday() {
@@ -84,7 +88,7 @@ final class HistoryNavigationTests: XCTestCase {
     func testGoNextDayFromYesterdayReturnsToToday() {
         viewModel.goToPreviousDay()
         viewModel.goToNextDay()
-        XCTAssertTrue(Calendar.current.isDateInToday(viewModel.currentDate))
+        XCTAssertTrue(BauhausAPI.isToday(viewModel.currentDate, now: Self.now))
     }
 
     func testGoNextDayFromTodayIsNoop() {
@@ -114,9 +118,9 @@ final class HistoryNavigationTests: XCTestCase {
     }
 
     func testNavigateToFutureDateSetsCurrent() {
-        let future = Calendar.current.date(byAdding: .day, value: 5, to: Date())!
+        let future = Calendar.current.date(byAdding: .day, value: 5, to: Self.now)!
         viewModel.navigateTo(date: future)
-        XCTAssertFalse(Calendar.current.isDateInToday(viewModel.currentDate))
+        XCTAssertFalse(BauhausAPI.isToday(viewModel.currentDate, now: Self.now))
     }
 
     // MARK: - returnToToday
@@ -124,12 +128,12 @@ final class HistoryNavigationTests: XCTestCase {
     func testReturnToTodayFromPastDate() {
         viewModel.goToPreviousDay()
         viewModel.returnToToday()
-        XCTAssertTrue(Calendar.current.isDateInToday(viewModel.currentDate))
+        XCTAssertTrue(BauhausAPI.isToday(viewModel.currentDate, now: Self.now))
     }
 
     func testReturnToTodayWhenAlreadyToday() {
         viewModel.returnToToday()
-        XCTAssertTrue(Calendar.current.isDateInToday(viewModel.currentDate))
+        XCTAssertTrue(BauhausAPI.isToday(viewModel.currentDate, now: Self.now))
     }
 
     func testReturnToTodayResetsCanGoForward() {
@@ -146,4 +150,13 @@ final class HistoryNavigationTests: XCTestCase {
         comps.year = year; comps.month = month; comps.day = day; comps.hour = 12
         return Calendar.current.date(from: comps)!
     }
+}
+
+/// Answers every metadata request with a 404 and prefetches nothing, without the network.
+private struct OfflineAPI: BauhausAPIProtocol {
+    func fetchMetadata(for date: Date) async throws -> ArtworkMetadata {
+        throw BauhausAPI.APIError.notFound
+    }
+
+    func prefetchImage(for date: Date) async {}
 }

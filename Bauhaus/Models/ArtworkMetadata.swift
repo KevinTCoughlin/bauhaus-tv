@@ -43,10 +43,36 @@ struct ArtworkMetadata: Codable {
         publishedDate = Self.text(container, .publishedDate)
     }
 
+    /// A text field, or a number written where text belongs (a year sent as `1889`), as text:
+    /// the same rule as bauhaus-android's lenient decode. Anything else falls back.
     private static func text(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> String? {
-        guard let value = try? container.decodeIfPresent(String.self, forKey: key) else { return nil }
+        let value: String
+        if let string = try? container.decodeIfPresent(String.self, forKey: key) {
+            value = string
+        } else if let number = try? container.decodeIfPresent(Int.self, forKey: key) {
+            value = String(number)
+        } else if let number = try? container.decodeIfPresent(Double.self, forKey: key) {
+            value = String(number)
+        } else {
+            return nil
+        }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// "Style Artist · Dec 15". A field that fell back to empty is left out rather than
+    /// leaving a stray separator (" · Dec 15").
+    var caption: String {
+        [styleArtist, formattedDate].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// The spoken description of the artwork, without empty clauses ("styled after , ").
+    var accessibilityDescription: String {
+        var text = "Artwork: \(title)"
+        if !styleArtist.isEmpty { text += " styled after \(styleArtist)" }
+        let day = formattedDate
+        if !day.isEmpty { text += ", \(day)" }
+        return text
     }
 
     /// The day this artwork was published, as "MMM d". Metadata without `published_date`

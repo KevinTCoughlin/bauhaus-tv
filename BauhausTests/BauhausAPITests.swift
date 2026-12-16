@@ -97,8 +97,15 @@ final class BauhausAPITests: XCTestCase {
     }
 
     func testRecentDaysEndAtLatestWithoutGaps() {
-        let days = BauhausAPI.recentDays(endingAt: utc("2026-03-02T00:00:00Z")).map(BauhausAPI.dateString(from:))
-        XCTAssertEqual(days, ["2026-03-02", "2026-03-01", "2026-02-28", "2026-02-27", "2026-02-26", "2026-02-25", "2026-02-24"])
+        let days = BauhausAPI.recentDays(endingAt: utc("2027-03-02T00:00:00Z")).map(BauhausAPI.dateString(from:))
+        XCTAssertEqual(days, ["2027-03-02", "2027-03-01", "2027-02-28", "2027-02-27", "2027-02-26", "2027-02-25", "2027-02-24"])
+    }
+
+    // Top Shelf asked for (and showed blank tiles for) days before the archive's first day.
+    func testRecentDaysStopAtTheArchiveStart() {
+        XCTAssertEqual(BauhausAPI.dateString(from: BauhausAPI.archiveStart), "2026-11-09")
+        let days = BauhausAPI.recentDays(endingAt: utc("2026-11-11T00:00:00Z")).map(BauhausAPI.dateString(from:))
+        XCTAssertEqual(days, ["2026-11-11", "2026-11-10", "2026-11-09"])
     }
 
     // Background refresh used to run 6 h after backgrounding, often before the day's publish.
@@ -133,7 +140,8 @@ final class BauhausAPITests: XCTestCase {
         components.year = year
         components.month = month
         components.day = day
-        components.hour = 12 // Midday to avoid any timezone edge cases
-        return Calendar.current.date(from: components)!
+        components.hour = 12
+        // Midday UTC: local midday is the previous UTC day east of UTC+12 (Kiritimati is +14).
+        return BauhausAPI.utcCalendar.date(from: components)!
     }
 }

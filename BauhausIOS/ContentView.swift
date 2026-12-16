@@ -74,7 +74,7 @@ struct ContentView: View {
             // Metadata: accessible via VoiceOver only, no visible text
             if let metadata = viewModel.metadata {
                 Color.clear
-                    .accessibilityLabel("Artwork: \(metadata.title) styled after \(metadata.styleArtist), \(metadata.formattedDate)")
+                    .accessibilityLabel(metadata.accessibilityDescription)
                     .accessibilityAddTraits(.isStaticText)
             }
 
@@ -117,7 +117,7 @@ struct ContentView: View {
         // Deep link: bauhaus://open?date=YYYY-MM-DD or bauhaus-ios://open?date=YYYY-MM-DD
         .onOpenURL { url in
             guard let date = date(from: url) else { return }
-            withAnimation(reduceMotion ? nil : .default) { viewModel.navigateTo(date: date) }
+            withAnimation(reduceMotion ? nil : .default) { viewModel.open(day: date) }
         }
         // Long press: set as macOS wallpaper
         #if targetEnvironment(macCatalyst)
@@ -210,7 +210,7 @@ struct ContentView: View {
 
     private var accessibilityImageLabel: String {
         if let metadata = viewModel.metadata {
-            return "Artwork: \(metadata.title) styled after \(metadata.styleArtist), \(metadata.formattedDate)"
+            return metadata.accessibilityDescription
         }
         return viewModel.isViewingToday
             ? "Today's daily artwork, loading"

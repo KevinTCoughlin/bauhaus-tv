@@ -74,7 +74,7 @@ struct ContentView: View {
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                    Text("\(metadata.styleArtist) · \(metadata.formattedDate)")
+                    Text(metadata.caption)
                         .font(.title3)
                         .foregroundStyle(.white.opacity(0.8))
                         .lineLimit(1)
@@ -117,7 +117,7 @@ struct ContentView: View {
         // Deep link from Top Shelf: bauhaus://open?date=YYYY-MM-DD
         .onOpenURL { url in
             guard let date = date(from: url) else { return }
-            withAnimation(reduceMotion ? nil : .default) { viewModel.navigateTo(date: date) }
+            withAnimation(reduceMotion ? nil : .default) { viewModel.open(day: date) }
         }
         .task {
             await viewModel.load()
@@ -133,7 +133,7 @@ struct ContentView: View {
 
     private var accessibilityImageLabel: String {
         if let metadata = viewModel.metadata {
-            return "Artwork: \(metadata.title) styled after \(metadata.styleArtist), \(metadata.formattedDate)"
+            return metadata.accessibilityDescription
         }
         return viewModel.isViewingToday
             ? "Today's daily artwork, loading"

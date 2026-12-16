@@ -96,6 +96,14 @@ final class BauhausAPI: BauhausAPIProtocol {
         return f
     }()
 
+    /// The first published day. `/api/2026-11-08.json` is a 404, so history, Top Shelf and deep
+    /// links stop here (the same bound as bauhaus-android). Move it if the archive is backfilled.
+    static let archiveStart: Date = {
+        var components = DateComponents(year: 2026, month: 11, day: 9)
+        components.timeZone = .gmt
+        return utcCalendar.date(from: components) ?? .distantPast
+    }()
+
     /// generate.yml publishes at 04:00 UTC and is done by about 04:16.
     static let publishTimeUTC = DateComponents(hour: 4, minute: 30)
 
@@ -108,10 +116,12 @@ final class BauhausAPI: BauhausAPIProtocol {
         return utcCalendar.date(byAdding: .day, value: -1, to: today) ?? today
     }
 
-    /// The `count` published days ending at `latest`, newest first.
+    /// The `count` published days ending at `latest`, newest first, none before `archiveStart`.
     static func recentDays(endingAt latest: Date, count: Int = 7) -> [Date] {
         let day = utcCalendar.startOfDay(for: latest)
-        return (0..<max(count, 0)).compactMap { utcCalendar.date(byAdding: .day, value: -$0, to: day) }
+        return (0..<max(count, 0))
+            .compactMap { utcCalendar.date(byAdding: .day, value: -$0, to: day) }
+            .filter { $0 >= archiveStart }
     }
 
     /// When background refresh should next run: just after the next publish, so it warms

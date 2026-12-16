@@ -69,10 +69,46 @@ final class ArtworkMetadataTests: XCTestCase {
 
         let metadata = try decoder.decode(ArtworkMetadata.self, from: json)
         XCTAssertEqual(metadata.title, "Untitled")
-        XCTAssertEqual(metadata.artist, "")
+        XCTAssertEqual(metadata.artist, "42")
         XCTAssertEqual(metadata.date, "")
         XCTAssertEqual(metadata.styleArtist, "Hokusai")
         XCTAssertNil(metadata.publishedDate)
+    }
+
+    // A museum record with the year as a number (`"date": 1889`) kept the day but lost the
+    // value. Numbers read as text, like bauhaus-android's lenient decode; other types fall back.
+    func testNumbersWhereTextBelongsReadAsText() throws {
+        let json = Data("""
+        {"title": 1.5, "artist": true, "date": 1889, "style_title": ["x"], "style_artist": {"a": 1},
+         "published_date": "2026-12-14"}
+        """.utf8)
+
+        let metadata = try decoder.decode(ArtworkMetadata.self, from: json)
+        XCTAssertEqual(metadata.title, "1.5")
+        XCTAssertEqual(metadata.artist, "")
+        XCTAssertEqual(metadata.date, "1889")
+        XCTAssertEqual(metadata.styleTitle, "")
+        XCTAssertEqual(metadata.styleArtist, "")
+        XCTAssertEqual(metadata.publishedDate, "2026-12-14")
+    }
+
+    // A style artist that fell back to empty showed " · Dec 14" and read "styled after , Dec 14".
+    func testCaptionLeavesOutEmptyFields() {
+        let full = ArtworkMetadata(
+            title: "T", artist: "A", date: "", styleTitle: "S", styleArtist: "Hokusai", publishedDate: "2026-12-14"
+        )
+        XCTAssertEqual(full.caption, "Hokusai · Dec 14")
+        XCTAssertEqual(full.accessibilityDescription, "Artwork: T styled after Hokusai, Dec 14")
+
+        let noArtist = ArtworkMetadata(
+            title: "T", artist: "A", date: "", styleTitle: "S", styleArtist: "", publishedDate: "2026-12-14"
+        )
+        XCTAssertEqual(noArtist.caption, "Dec 14")
+        XCTAssertEqual(noArtist.accessibilityDescription, "Artwork: T, Dec 14")
+
+        let nothing = ArtworkMetadata(title: "T", artist: "", date: "", styleTitle: "", styleArtist: "")
+        XCTAssertEqual(nothing.caption, "")
+        XCTAssertEqual(nothing.accessibilityDescription, "Artwork: T")
     }
 
     func testNonObjectStillFails() {

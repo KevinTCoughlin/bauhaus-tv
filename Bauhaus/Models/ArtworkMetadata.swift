@@ -85,7 +85,9 @@ struct ArtworkMetadata: Decodable {
               })
         else { return nil }
         var stamp = Substring(text)
-        if let dot = stamp.firstIndex(of: "."), stamp[..<dot].contains("T") {
+        if let dot = stamp.firstIndex(of: ".") {
+            // Only seconds can carry a fraction (YYYY-MM-DDTHH:mm:ss).
+            guard stamp[..<dot].utf8.count == 19 else { return nil }
             let fractionEnd = stamp[stamp.index(after: dot)...].firstIndex { !$0.isASCII || !$0.isNumber }
                 ?? stamp.endIndex
             guard fractionEnd > stamp.index(after: dot) else { return nil }

@@ -190,6 +190,7 @@ final class ArtworkMetadataTests: XCTestCase {
         XCTAssertEqual(try published(#""generated_at": "2026-12-16T04:10:39.5Z""#), "2026-12-16")
         XCTAssertEqual(try published(#""generated_at": "2026-12-15T23:30:00.1-05:00""#), "2026-12-16", "a UTC day")
         XCTAssertNil(try published(#""generated_at": "2026-12-16T04:10:39.+00:00""#))
+        XCTAssertNil(try published(#""generated_at": "2026-12-16T04:10:39Z.5""#))
         XCTAssertNil(try published(#""generated_at": "2026-12-16""#))
         XCTAssertNil(try published(#""generated_at": "yesterday""#))
         // Found by testTimestampFuzz: ISO8601DateFormatter read these as some far-off year.

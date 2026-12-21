@@ -22,11 +22,13 @@ jobs:
     steps:
       - name: Compare SHA to last nightly
         id: check
-        run: |
-          LAST=$(gh release view nightly-build --repo ${{ github.repository }} --json targetCommitish -q .targetCommitish 2>/dev/null || echo "none")
-          echo "changed=$([ "$LAST" != "${{ github.sha }}" ] && echo true || echo false)" >> $GITHUB_OUTPUT
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          LAST=$(gh release view nightly-build --repo "$REPO" --json targetCommitish -q .targetCommitish 2>/dev/null || echo "none")
+          echo "changed=$([ "$LAST" != "$SHA" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: check-nightly
@@ -38,18 +40,22 @@ jobs:
       date: ${{ steps.date.outputs.date }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
 
       - name: Get short SHA
         id: sha
-        run: echo "short=$(echo ${{ github.sha }} | cut -c1-7)" >> $GITHUB_OUTPUT
+        env:
+          SHA: ${{ github.sha }}
+        run: echo "short=$(printf '%s' "$SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
 
       - name: Get current date
         id: date
-        run: echo "date=$(date -u +'%Y-%m-%d')" >> $GITHUB_OUTPUT
+        run: echo "date=$(date -u +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
 
       - name: List available simulators
         run: xcrun simctl list devices tvOS || true
@@ -69,6 +75,8 @@ jobs:
             | xcpretty
 
       - name: Package simulator app
+        env:
+          SHA_SHORT: ${{ steps.sha.outputs.short }}
         run: |
           APP=$(find DerivedData -name "Bauhaus.app" -not -path "*/Index.noindex/*" | head -1)
           if [ -z "$APP" ]; then
@@ -76,10 +84,10 @@ jobs:
             ls -la DerivedData/Build/Products/ || true
             exit 1
           fi
-          zip -r "Bauhaus-tvOS-simulator-${{ steps.sha.outputs.short }}.zip" "$APP"
+          zip -r "Bauhaus-tvOS-simulator-${SHA_SHORT}.zip" "$APP"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Bauhaus-tvOS-simulator-${{ github.sha }}
           path: Bauhaus-tvOS-simulator-*.zip
@@ -93,13 +101,13 @@ jobs:
 
     steps:
       - name: Download artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Bauhaus-tvOS-simulator-${{ github.sha }}
           path: artifacts
 
       - name: Update nightly release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: nightly-build
           token: ${{ secrets.GITHUB_TOKEN }}

@@ -90,7 +90,7 @@ struct ArtworkMetadata: Decodable {
             guard stamp[..<dot].utf8.count == 19 else { return nil }
             let fractionEnd = stamp[stamp.index(after: dot)...].firstIndex { !$0.isASCII || !$0.isNumber }
                 ?? stamp.endIndex
-            guard fractionEnd > stamp.index(after: dot) else { return nil }
+            guard fractionEnd > stamp.index(after: dot), !stamp[fractionEnd...].contains(".") else { return nil }
             stamp = stamp[..<dot] + stamp[fractionEnd...]
         }
         guard let date = timestampFormatter.date(from: String(stamp)) else { return nil }

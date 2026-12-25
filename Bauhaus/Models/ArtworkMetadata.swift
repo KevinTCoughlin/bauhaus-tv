@@ -93,6 +93,10 @@ struct ArtworkMetadata: Decodable {
             guard fractionEnd > stamp.index(after: dot), !stamp[fractionEnd...].contains(".") else { return nil }
             stamp = stamp[..<dot] + stamp[fractionEnd...]
         }
+        // The formatter can ignore a second offset after the UTC designator.
+        if let utc = stamp.firstIndex(where: { $0 == "Z" || $0 == "z" }), stamp.index(after: utc) != stamp.endIndex {
+            return nil
+        }
         guard let date = timestampFormatter.date(from: String(stamp)) else { return nil }
         return validDay(BauhausAPI.dateString(from: date))
     }

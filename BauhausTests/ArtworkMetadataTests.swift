@@ -192,6 +192,7 @@ final class ArtworkMetadataTests: XCTestCase {
         XCTAssertNil(try published(#""generated_at": "2026-12-16T04:10:39.+00:00""#))
         XCTAssertNil(try published(#""generated_at": "2026-12-16T04:10:39Z.5""#))
         XCTAssertNil(try published(#""generated_at": "2026-12-16T04:10:39.5Z.6""#))
+        XCTAssertNil(try published(#""generated_at": "2026-12-16T04:10:39.5Z+01:00""#))
         XCTAssertNil(try published(#""generated_at": "2026-12-16""#))
         XCTAssertNil(try published(#""generated_at": "yesterday""#))
         // Found by testTimestampFuzz: ISO8601DateFormatter read these as some far-off year.

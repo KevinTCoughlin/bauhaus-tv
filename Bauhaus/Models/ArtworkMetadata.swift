@@ -93,14 +93,15 @@ struct ArtworkMetadata: Decodable {
             guard fractionEnd > stamp.index(after: dot), !stamp[fractionEnd...].contains(".") else { return nil }
             stamp = stamp[..<dot] + stamp[fractionEnd...]
         }
-        // The formatter can ignore a second zone after either Z or a numeric offset.
+        // The formatter can ignore trailing text after either Z or a numeric offset.
         let time = stamp.dropFirst(11)
         guard let zone = time.firstIndex(where: { "Zz+-".contains($0) }) else { return nil }
         let suffix = time[time.index(after: zone)...]
         if "Zz".contains(time[zone]) {
             guard suffix.isEmpty else { return nil }
         } else {
-            guard !suffix.contains(where: { "Zz+-".contains($0) }) else { return nil }
+            // Match the entire offset after the sign: HH, HHMM or HH:MM.
+            guard suffix.wholeMatch(of: #/[0-9]{2}(?::?[0-9]{2})?/#) != nil else { return nil }
         }
         guard let date = timestampFormatter.date(from: String(stamp)) else { return nil }
         return validDay(BauhausAPI.dateString(from: date))

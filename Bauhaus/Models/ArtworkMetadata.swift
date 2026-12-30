@@ -101,7 +101,7 @@ struct ArtworkMetadata: Decodable {
             guard suffix.isEmpty else { return nil }
         } else {
             // Match the entire offset after the sign: HH, HHMM or HH:MM.
-            guard suffix.wholeMatch(of: #/[0-9]{2}(?::?[0-9]{2})?/#) != nil else { return nil }
+            guard suffix.wholeMatch(of: #/(?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?/#) != nil else { return nil }
         }
         guard let date = timestampFormatter.date(from: String(stamp)) else { return nil }
         return validDay(BauhausAPI.dateString(from: date))
